@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="zh">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>GRE 词汇复习填空工具 (已修正)</title>
+    <style>
+        /* 基础样式 */
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background-color: #f4f7f9; color: #333; line-height: 1.6; padding: 20px; }
+        .container { max-width: 900px; margin: 0 auto; background: #fff; border-radius: 12px; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1); padding: 30px; }
+        h1 { color: #007bff; text-align: center; margin-bottom: 30px; }
+
+        /* 文件拖拽区 */
+        #drop-area { border: 3px dashed #ccc; border-radius: 8px; padding: 40px; text-align: center; cursor: pointer; transition: all 0.3s; margin-bottom: 30px; }
+        #drop-area.highlight { border-color: #007bff; background-color: #e6f0ff; }
+        #drop-area p { margin: 0; font-size: 1.1em; color: #666; }
+
+        /* 复习区 */
+        #review-area { display: none; }
+        .question-card { border: 1px solid #ddd; border-radius: 8px; padding: 25px; margin-bottom: 20px; background-color: #f9f9f9; }
+        .question-card h3 { color: #28a745; margin-top: 0; border-bottom: 2px solid #28a745; padding-bottom: 10px; }
+        .sentence-zh { font-size: 1.1em; margin-bottom: 15px; color: #555; }
+        .sentence-en { font-size: 1.2em; font-weight: bold; margin-bottom: 20px; background-color: #fff; padding: 15px; border-radius: 6px; border-left: 5px solid #007bff; }
+        .fill-in-the-blank { color: #dc3545; }
+
+        /* 输入与反馈 */
+        #answer-input { width: 100%; padding: 12px; font-size: 1.1em; border: 2px solid #ccc; border-radius: 6px; box-sizing: border-box; margin-bottom: 15px; }
+        #answer-input:focus { border-color: #007bff; outline: none; }
+        .feedback { padding: 10px; border-radius: 6px; margin-top: 15px; font-weight: bold; display: none; }
+        .correct { background-color: #d4edda; color: #155724; }
+        .incorrect { background-color: #f8d7da; color: #721c24; }
+
+        /* 按钮 */
+        .controls { text-align: center; }
+        button { padding: 10px 20px; font-size: 1.1em; border: none; border-radius: 6px; cursor: pointer; transition: background-color 0.3s; margin: 5px; }
+        #check-button { background-color: #007bff; color: white; }
+        #check-button:hover { background-color: #0056b3; }
+        #next-button { background-color: #28a745; color: white; display: none; }
+        #next-button:hover { background-color: #1e7e34; }
+        #restart-button { background-color: #6c757d; color: white; display: none; }
+        #restart-button:hover { background-color: #5a6268; }
+
+        /* 底部信息 */
+        #status { text-align: center; color: #999; margin-top: 20px; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>GRE 词汇填空复习工具 (本地版)</h1>
+
+        <div id="drop-area">
+            <p>请将您的 Markdown (MD) 单词表文件拖拽到此处，或点击选择文件。</p>
+            <input type="file" id="fileElem" accept=".md" style="display: none;">
+        </div>
+
+        <div id="review-area">
+            <h2 id="current-word-title"></h2>
+            <div class="question-card">
+                <h3>中文句意提示</h3>
+                <p class="sentence-zh" id="chinese-sentence"></p>
+                
+                <h3>英文原句填空</h3>
+                <p class="sentence-en" id="english-sentence"></p>
+
+                <label for="answer-input">
+                    <strong>填入的词汇 (核心词) 是：</strong>
+                </label>
+                <input type="text" id="answer-input" placeholder="输入单词">
+                
+                <div class="feedback" id="feedback"></div>
+
+                <div class="controls">
+                    <button id="check-button" onclick="checkAnswer()">检查答案</button>
+                    <button id="next-button" onclick="loadNextQuestion()">下一题</button>
+                    <button id="restart-button" onclick="restartReview()">重新开始</button>
+                </div>
+            </div>
+            <div id="status"></div>
+        </div>
+    </div>
+
+    <script>
+        let vocabList = [];
+        let currentQuestionIndex = 0;
+        let missedWords = new Set(); // 记录错题
+
+        // DOM 元素
+        const dropArea = document.getElementById('drop-area');
+        const fileElem = document.getElementById('fileElem');
+        const reviewArea = document.getElementById('review-area');
+        const chineseSentenceEl = document.getElementById('chinese-sentence');
+        const englishSentenceEl = document.getElementById('english-sentence');
+        const answerInput = document.getElementById('answer-input');
+        const feedbackEl = document.getElementById('feedback');
+        const checkButton = document.getElementById('check-button');
+        const nextButton = document.getElementById('next-button');
+        const restartButton = document.getElementById('restart-button');
+        const statusEl = document.getElementById('status');
+        const currentWordTitle = document.getElementById('current-word-title');
+
+        // 文件拖拽事件处理
+        ['dragenter', 'dragover', 'dragleave', 'drop'].forEach(eventName => {
+            dropArea.addEventListener(eventName, preventDefaults, false)
+        });
+        ['dragenter', 'dragover'].forEach(eventName => {
+            dropArea.addEventListener(eventName, highlight, false)
+        });
+        ['dragleave', 'drop'].forEach(eventName => {
+            dropArea.addEventListener(eventName, unhighlight, false)
+        });
+        dropArea.addEventListener('drop', handleDrop, false);
+        dropArea.addEventListener('click', () => fileElem.click(), false);
+        fileElem.addEventListener('change', (e) => handleFiles(e.target.files), false);
+
+        function preventDefaults (e) {
+            e.preventDefault()
+            e.stopPropagation()
+        }
+
+        function highlight() { dropArea.classList.add('highlight'); }
+        function unhighlight() { dropArea.classList.remove('highlight'); }
+
+        function handleDrop(e) {
+            let dt = e.dataTransfer
+            let files = dt.files
+            handleFiles(files)
+        }
+
+        function handleFiles(files) {
+            if (files.length === 0) return;
+            const file = files[0];
+            const reader = new FileReader();
+            reader.onload = function(e) {
+                const content = e.target.result;
+                parseMarkdown(content);
+            };
+            reader.readAsText(file);
+        }
+
+        /**
+         * 修复后的解析 Markdown 文件内容，提取词汇和例句
+         * 匹配用户实际文件结构：
+         * ### **单词**
+         * ...
+         * - **GRE 复杂例句**：
+         * - [中文句子]
+         * - 英文：
+         * [英文句子]
+         */
+        function parseMarkdown(content) {
+            vocabList = [];
+            // 使用 ### **单词** 作为分隔符
+            const blocks = content.split(/### \*\*(.*?)\*\*/g).slice(1); 
+            
+            for (let i = 0; i < blocks.length; i += 2) {
+                const word = blocks[i].trim(); // 核心词汇
+                const textBlock = blocks[i+1];
+                
+                // 查找 GRE 复杂例句部分的内容
+                const greSectionMatch = textBlock.match(/\- \*\*GRE 复杂例句\*\*：([\s\S]*?)(?=\n### \*\*|\Z)/i);
+
+                if (greSectionMatch) {
+                    const greContent = greSectionMatch[1];
+                    
+                    // 修正后的正则：匹配每一对 中文句子 (组1) 和 英文句子 (组2)
+                    // 它寻找: 换行符 + '-' + 任意空格 + 中文内容 + 换行符 + 任意空格 + '- 英文：' + 换行符 + 任意空格 + 英文内容 + 换行符
+                    // [^\n]+? 匹配一行中非换行符的任何内容
+                    const allSentenceMatches = [...greContent.matchAll(/\n\s*\-\s*([^\n]+?)\n\s+\-\s*英文：\n\s*([^\n]+?)\n/g)];
+
+                    for (const match of allSentenceMatches) {
+                        const chineseSentence = match[1].trim(); // 捕获中文句子
+                        const englishSentence = match[2].trim(); // 捕获英文句子
+                        
+                        // 确保英文句子包含核心词汇，避免空或无关内容
+                        if (englishSentence && englishSentence.toLowerCase().includes(word.toLowerCase())) {
+                            vocabList.push({
+                                word: word,
+                                chinese: chineseSentence,
+                                english: englishSentence
+                            });
+                        }
+                    }
+                }
+            }
+            
+            if (vocabList.length > 0) {
+                // 成功加载后，隐藏拖拽区，显示复习区
+                dropArea.style.display = 'none';
+                reviewArea.style.display = 'block';
+                currentQuestionIndex = 0;
+                missedWords.clear();
+                loadQuestion(currentQuestionIndex);
+            } else {
+                alert("文件加载失败：未能在文件中找到符合格式的 GRE 复杂例句。\n请确保文件使用以下结构：\n### **单词**\n- **GRE 复杂例句**：\n  - [中文句子]\n    - 英文：\n    [英文句子]");
+            }
+        }
+
+        // 加载当前问题 (保持不变)
+        function loadQuestion(index) {
+            if (index >= vocabList.length) {
+                // 所有题目完成
+                displayCompletion();
+                return;
+            }
+
+            const q = vocabList[index];
+            const wordToMask = q.word; // 填空的核心词汇
+
+            // 1. 制作填空题（只挖核心词汇）
+            // 使用 \b 确保只替换完整的单词，且不区分大小写
+            const regex = new RegExp('\\b' + wordToMask + '\\b', 'gi');
+            const maskedEnglish = q.english.replace(regex, '<span class="fill-in-the-blank">【_________】</span>');
+
+            // 2. 更新 DOM
+            currentWordTitle.textContent = `当前词汇：${wordToMask} (第 ${index + 1} / ${vocabList.length} 题)`;
+            chineseSentenceEl.textContent = q.chinese;
+            englishSentenceEl.innerHTML = maskedEnglish;
+            answerInput.value = '';
+            feedbackEl.style.display = 'none';
+            checkButton.style.display = 'inline-block';
+            nextButton.style.display = 'none';
+            answerInput.disabled = false;
+        }
+
+        // 检查答案 (保持不变)
+        function checkAnswer() {
+            const q = vocabList[currentQuestionIndex];
+            const userAnswer = answerInput.value.trim();
+            const correctAnswer = q.word;
+            
+            // 不区分大小写的检查
+            if (userAnswer.toLowerCase() === correctAnswer.toLowerCase()) {
+                feedbackEl.className = 'feedback correct';
+                feedbackEl.textContent = `✅ 正确！答案是：${correctAnswer}。`;
+                if (missedWords.has(correctAnswer)) {
+                    missedWords.delete(correctAnswer);
+                }
+            } else {
+                feedbackEl.className = 'feedback incorrect';
+                feedbackEl.textContent = `❌ 错误。答案是：${correctAnswer}。`;
+                missedWords.add(correctAnswer);
+            }
+
+            feedbackEl.style.display = 'block';
+            checkButton.style.display = 'none';
+            nextButton.style.display = 'inline-block';
+            answerInput.disabled = true;
+
+            // 无论对错，将填空处恢复为正确答案，便于学习
+            const correctedEnglish = q.english.replace(new RegExp('\\b' + correctAnswer + '\\b', 'gi'), `<span style="color: #007bff; font-weight: bold;">${correctAnswer}</span>`);
+            englishSentenceEl.innerHTML = correctedEnglish;
+        }
+
+        // 加载下一题 (保持不变)
+        function loadNextQuestion() {
+            currentQuestionIndex++;
+            loadQuestion(currentQuestionIndex);
+        }
+
+        // 完成复习 (保持不变)
+        function displayCompletion() {
+            currentWordTitle.textContent = `复习完成！`;
+            chineseSentenceEl.textContent = `总共 ${vocabList.length} 个词汇的复习已结束。`;
+            englishSentenceEl.innerHTML = `本次复习中，您的错题（需要再次复习的词汇）有 **${missedWords.size}** 个。`;
+            answerInput.style.display = 'none';
+            feedbackEl.style.display = 'none';
+            checkButton.style.display = 'none';
+            nextButton.style.display = 'none';
+            restartButton.style.display = 'inline-block';
+            statusEl.innerHTML = `**错题列表**：${missedWords.size > 0 ? Array.from(missedWords).join(', ') : '无'}`;
+        }
+        
+        // 重新开始 (保持不变)
+        function restartReview() {
+            document.location.reload();
+        }
+
+    </script>
+</body>
+</html>
